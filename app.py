@@ -5,7 +5,11 @@ from pathlib import Path
 import gradio as gr
 from dotenv import load_dotenv
 
-from backend import CONFUCIUS_LANGUAGES, VOICES, QWEN_VOICES, QWEN_MODELS, tts_clone, tts_confucius, tts_design, tts_preset, tts_qwen, cleanup_audio_cache
+from backend import (
+    CONFUCIUS_LANGUAGES, VOICES, QWEN_VOICES, QWEN_MODELS, QWEN_LANGUAGES, VOICE_STUDIO_VOICES,
+    tts_clone, tts_confucius, tts_design, tts_preset, tts_qwen, tts_voice_studio,
+    cleanup_audio_cache,
+)
 
 load_dotenv()
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "").strip()
@@ -277,7 +281,7 @@ with gr.Blocks(**_blocks_kwargs) as demo:
         gr.HTML("""
         <div class="wy-topbar">
             <h1 class="wy-title">MiMo TTS Studio</h1>
-            <p class="wy-subtitle">支持 MiMo TTS · Confucius4-TTS · Qwen TTS</p>
+            <p class="wy-subtitle">支持 MiMo TTS · Confucius4-TTS · Qwen TTS · Voice Studio</p>
             <button class="wy-theme-toggle" type="button" title="切换日间 / 夜间模式"
                     onclick="var d=document.body.classList.contains('dark');document.body.classList.toggle('dark',!d);var u=new URL(location.href);u.searchParams.set('__theme',d?'light':'dark');history.replaceState(null,'',u.toString());">
                 <span class="wy-when-light">⏾ 夜间</span>
@@ -291,51 +295,158 @@ with gr.Blocks(**_blocks_kwargs) as demo:
             with gr.Tab("预置音色"):
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=1, elem_classes="wy-card"):
-                        t1_text = gr.Textbox(label="合成文本", lines=4, placeholder="输入要转为语音的文本...")
-                        t1_style = gr.Textbox(label="风格指令（可选）", lines=2, placeholder="如：用温柔的语气，语速稍慢")
-                        with gr.Row():
-                            t1_voice = gr.Dropdown(choices=VOICES, value="mimo_default", label="音色", scale=2)
-                            t1_fmt = gr.Dropdown(choices=["mp3", "wav"], value="mp3", label="输出格式", scale=1)
+                        t1_text = gr.Textbox(label="合成文本", lines=3, placeholder="输入要转为语音的文本...")
+                        t1_channel = gr.Radio(
+                            choices=["MiMo TTS", "Qwen TTS", "Voice Studio"],
+                            value="MiMo TTS",
+                            label="渠道",
+                        )
+                        with gr.Group() as t1_mimo_group:
+                            t1_style = gr.Textbox(label="风格指令（可选）", lines=2, placeholder="如：用温柔的语气，语速稍慢")
+                            t1_voice = gr.Dropdown(choices=VOICES, value="mimo_default", label="音色")
+                        with gr.Group(visible=False) as t1_qwen_group:
+                            t1_qwen_model = gr.Dropdown(choices=QWEN_MODELS, value=QWEN_MODELS[0], label="模型")
+                            t1_qwen_voice = gr.Dropdown(
+                                choices=list(QWEN_VOICES[QWEN_MODELS[0]].keys()),
+                                value=next(iter(QWEN_VOICES[QWEN_MODELS[0]])),
+                                label="音色",
+                                info="下拉选择系统音色，或直接输入复刻/设计音色 ID",
+                                allow_custom_value=True,
+                            )
+                            t1_qwen_lang = gr.Dropdown(
+                                choices=list(QWEN_LANGUAGES.keys()),
+                                value="自动",
+                                label="语言提示",
+                            )
+                            t1_qwen_instr = gr.Textbox(
+                                label="指令控制（可选）",
+                                lines=2,
+                                placeholder="如：语速较快，带有明显的上扬语调",
+                            )
+                            with gr.Row():
+                                t1_qwen_rate = gr.Slider(0.5, 2.0, value=1.0, step=0.1, label="语速")
+                                t1_qwen_pitch = gr.Slider(0.5, 2.0, value=1.0, step=0.1, label="音高")
+                                t1_qwen_volume = gr.Slider(0, 100, value=50, step=1, label="音量")
+                            gr.Markdown("""
+**使用说明：** 指令控制用自然语言描述语音风格（音调、语速、情感等）；文本内可直接嵌入 `[happy]` `[sad]` `[laughing]` 等标签。
+""")
+                        with gr.Group(visible=False) as t1_vs_group:
+                            t1_vs_voice = gr.Dropdown(
+                                choices=list(VOICE_STUDIO_VOICES.keys()),
+                                value=list(VOICE_STUDIO_VOICES.keys())[0],
+                                label="系统音色（Voice Studio）",
+                            )
+                            t1_vs_voice_id = gr.Textbox(
+                                label="克隆音色 ID（可选，UUID）",
+                                placeholder="填写后优先使用；在 Voice Studio 控制台「我的音色」复制",
+                            )
+                            t1_vs_instr = gr.Textbox(
+                                label="提示指令（可选）",
+                                lines=2,
+                                placeholder="如：请用河南话表达，语气温柔，语速稍慢",
+                            )
+                            with gr.Row():
+                                t1_vs_rate = gr.Slider(0.5, 2.0, value=1.0, step=0.1, label="语速")
+                                t1_vs_pitch = gr.Slider(0.5, 2.0, value=1.0, step=0.1, label="音高")
+                                t1_vs_volume = gr.Slider(0, 100, value=50, step=1, label="音量")
+                        t1_fmt = gr.Dropdown(choices=["mp3", "wav"], value="mp3", label="输出格式")
                         t1_btn = gr.Button("生成语音", variant="primary", size="lg", elem_classes="wy-generate")
                     with gr.Column(scale=1, elem_classes="wy-card"):
                         t1_audio = gr.Audio(label="合成结果", type="filepath")
                         t1_status = gr.Textbox(label="状态", interactive=False, elem_classes="status-box")
 
-            t1_btn.click(tts_preset, [t1_text, t1_style, t1_voice, t1_fmt], [t1_audio, t1_status])
+            def _toggle_preset_channel(channel):
+                return (
+                    gr.update(visible=channel == "MiMo TTS"),
+                    gr.update(visible=channel == "Qwen TTS"),
+                    gr.update(visible=channel == "Voice Studio"),
+                )
+
+            t1_channel.change(_toggle_preset_channel, [t1_channel], [t1_mimo_group, t1_qwen_group, t1_vs_group])
+
+            def _update_qwen_voices(model):
+                voices = QWEN_VOICES[model]
+                return gr.update(choices=list(voices.keys()), value=next(iter(voices)))
+
+            t1_qwen_model.change(_update_qwen_voices, [t1_qwen_model], [t1_qwen_voice])
+
+            def _route_preset(channel, text, style, mimo_voice, qwen_model, qwen_voice, qwen_lang,
+                              qwen_instr, qwen_rate, qwen_volume, qwen_pitch,
+                              vs_voice, vs_voice_id, vs_instr, vs_rate, vs_volume, vs_pitch, fmt):
+                if channel == "Qwen TTS":
+                    voice_id = QWEN_VOICES[qwen_model].get(qwen_voice, qwen_voice)
+                    return tts_qwen(text, voice_id, qwen_model, fmt, qwen_instr,
+                                    QWEN_LANGUAGES.get(qwen_lang, ""), qwen_rate, qwen_volume, qwen_pitch)
+                if channel == "Voice Studio":
+                    voice_id = (vs_voice_id or "").strip() or VOICE_STUDIO_VOICES.get(vs_voice, vs_voice)
+                    return tts_voice_studio(text, voice_id, fmt, vs_instr,
+                                            vs_rate, vs_volume, vs_pitch)
+                return tts_preset(text, style, mimo_voice, fmt)
+
+            t1_btn.click(
+                _route_preset,
+                [t1_channel, t1_text, t1_style, t1_voice, t1_qwen_model, t1_qwen_voice, t1_qwen_lang,
+                 t1_qwen_instr, t1_qwen_rate, t1_qwen_volume, t1_qwen_pitch,
+                 t1_vs_voice, t1_vs_voice_id, t1_vs_instr, t1_vs_rate, t1_vs_volume, t1_vs_pitch, t1_fmt],
+                [t1_audio, t1_status],
+            )
 
             # ─── Tab 2: 音色克隆 ───
             with gr.Tab("音色克隆"):
                 with gr.Row(equal_height=False):
                     with gr.Column(scale=1, elem_classes="wy-card"):
                         t2_text = gr.Textbox(label="合成文本", lines=4, placeholder="输入要转为语音的文本...")
-                        t2_ref = gr.Audio(label="参考音频（3-10秒）", type="filepath", sources=["upload", "microphone"])
                         t2_backend = gr.Radio(
-                            choices=["MiMo VoiceClone", "Confucius4-TTS"],
+                            choices=["MiMo VoiceClone", "Confucius4-TTS", "Voice Studio"],
                             value="MiMo VoiceClone",
                             label="后端引擎",
                         )
+                        t2_ref = gr.Audio(label="参考音频（3-10秒）", type="filepath", sources=["upload", "microphone"])
                         t2_lang = gr.Dropdown(
                             choices=CONFUCIUS_LANGUAGES, value="zh",
                             label="语种（Confucius4）", visible=False,
                         )
+                        with gr.Group(visible=False) as t2_vs_group:
+                            t2_vs_voice_id = gr.Textbox(
+                                label="Voice Studio 克隆音色 ID",
+                                placeholder="在控制台克隆并保存后，从「我的音色」复制音色 ID（UUID）",
+                            )
+                            gr.Markdown("""
+**Voice Studio 克隆说明：** Voice Studio 暂未开放音色克隆 API。请先在 [Voice Studio 控制台](https://ccc.console.aliyun.com/platform/voice-studio/voice-clone) 完成「音色克隆」并保存，再到「音色管理 → 我的音色」复制音色 ID 填入上方，即可用该克隆音色合成。
+""")
                         t2_fmt = gr.Dropdown(choices=["mp3", "wav"], value="mp3", label="输出格式")
                         t2_btn = gr.Button("生成语音", variant="primary", size="lg", elem_classes="wy-generate")
                     with gr.Column(scale=1, elem_classes="wy-card"):
                         t2_audio = gr.Audio(label="合成结果", type="filepath")
                         t2_status = gr.Textbox(label="状态", interactive=False, elem_classes="status-box")
 
-            def _toggle_confucius(backend):
-                show = backend == "Confucius4-TTS"
-                return gr.update(visible=show), gr.update(visible=not show)
+            def _toggle_clone_backend(backend):
+                is_confucius = backend == "Confucius4-TTS"
+                is_voice_studio = backend == "Voice Studio"
+                return (
+                    gr.update(visible=not is_voice_studio),
+                    gr.update(visible=is_confucius),
+                    gr.update(visible=is_voice_studio),
+                    gr.update(visible=not is_confucius),
+                )
 
-            t2_backend.change(_toggle_confucius, [t2_backend], [t2_lang, t2_fmt])
+            t2_backend.change(
+                _toggle_clone_backend, [t2_backend],
+                [t2_ref, t2_lang, t2_vs_group, t2_fmt],
+            )
 
-            def _route_clone(text, ref_audio, backend, lang, fmt):
+            def _route_clone(text, ref_audio, backend, lang, fmt, vs_voice_id):
                 if backend == "Confucius4-TTS":
                     return tts_confucius(text, ref_audio, lang)
+                if backend == "Voice Studio":
+                    return tts_voice_studio(text, vs_voice_id, fmt)
                 return tts_clone(text, ref_audio, fmt)
 
-            t2_btn.click(_route_clone, [t2_text, t2_ref, t2_backend, t2_lang, t2_fmt], [t2_audio, t2_status])
+            t2_btn.click(
+                _route_clone,
+                [t2_text, t2_ref, t2_backend, t2_lang, t2_fmt, t2_vs_voice_id],
+                [t2_audio, t2_status],
+            )
 
             # ─── Tab 3: 音色设计 ───
             with gr.Tab("音色设计"):
@@ -352,38 +463,6 @@ with gr.Blocks(**_blocks_kwargs) as demo:
                         t3_status = gr.Textbox(label="状态", interactive=False, elem_classes="status-box")
 
             t3_btn.click(tts_design, [t3_text, t3_desc, t3_opt, t3_fmt], [t3_audio, t3_status])
-
-            # ─── Tab 4: Qwen TTS ───
-            with gr.Tab("Qwen TTS"):
-                with gr.Row(equal_height=False):
-                    with gr.Column(scale=1, elem_classes="wy-card"):
-                        t4_text = gr.Textbox(label="合成文本", lines=3, placeholder="输入要转为语音的文本...")
-                        t4_instruction = gr.Textbox(
-                            label="指令控制（可选）",
-                            lines=2,
-                            placeholder="如：语速较快，带有明显的上扬语调",
-                        )
-                        t4_model = gr.Dropdown(choices=QWEN_MODELS, value=QWEN_MODELS[0], label="模型")
-                        t4_voice = gr.Dropdown(choices=QWEN_VOICES[QWEN_MODELS[0]], value=QWEN_VOICES[QWEN_MODELS[0]][0], label="音色")
-                        t4_fmt = gr.Dropdown(choices=["mp3", "wav"], value="mp3", label="输出格式")
-                        t4_btn = gr.Button("生成语音", variant="primary", size="lg", elem_classes="wy-generate")
-                    with gr.Column(scale=1, elem_classes="wy-card"):
-                        t4_audio = gr.Audio(label="合成结果", type="filepath")
-                        t4_status = gr.Textbox(label="状态", interactive=False, elem_classes="status-box")
-                        gr.Markdown("""
-**使用说明：**
-- **指令控制**：用自然语言描述语音风格（音调、语速、情感等），如「沉稳的中年男性，语速缓慢」
-- **文本内嵌标签**：在合成文本中直接嵌入标签，如 `[excited]今天天气真好！[laughing]`
-- **控制类标签**：`[happy]` `[sad]` `[angry]` `[excited]` `[crying]` 等，作用于后续文本
-- **富语言标签**：`[laughing]` `[sighing]` `[breathing]` 等，在当前位置插入拟声效果
-- **描述维度参考**：音调（低沉/清脆）、语速（偏快/缓慢）、情感（温柔/激昂）、年龄、性别
-""")
-
-            def _update_qwen_voices(model):
-                return gr.update(choices=QWEN_VOICES[model], value=QWEN_VOICES[model][0])
-
-            t4_model.change(_update_qwen_voices, [t4_model], [t4_voice])
-            t4_btn.click(tts_qwen, [t4_text, t4_voice, t4_model, t4_fmt, t4_instruction], [t4_audio, t4_status])
 
         with gr.Row(elem_classes="wy-cleanup-row"):
             cleanup_btn = gr.Button("清理缓存", variant="secondary", size="sm", elem_classes="wy-cleanup-btn")
