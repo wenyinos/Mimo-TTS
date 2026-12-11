@@ -1,5 +1,0 @@
--keepattributes Signature
--keep class com.mimotts.app.api.** { *; }
--keep class com.google.gson.** { *; }
--dontwarn okhttp3.**
--dontwarn retrofit2.**
